@@ -1,0 +1,163 @@
+name: Release packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: windows-x64
+          - os: ubuntu-latest
+            package: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify release tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+          echo "Tag version: $tag_version, Cargo version: $cargo_version"
+          test "$tag_version" = "$cargo_version"
+
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-3-dev libxdo-dev libusb-1.0-0-dev pkg-config
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+
+      - name: Build Windows packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows/build-installer.ps1
+
+      - name: Test Windows install, upgrade, shortcuts, and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1 -Installer ./dist/Keylux-VN-Setup-x64.exe
+
+      - name: Test OpenRGB CLI using release binary
+        if: runner.os == 'Windows'
+        env:
+          KEYLUX_TEST_BINARY: ${{ github.workspace }}/target/release/KeyluxVN.exe
+        run: cargo test --locked -p aula-app --test openrgb_cli
+
+      - name: Test diagnostics using release binary
+        if: runner.os == 'Windows'
+        env:
+          KEYLUX_TEST_BINARY: ${{ github.workspace }}/target/release/KeyluxVN.exe
+        run: cargo test --locked -p aula-app --test diagnose_cli
+
+      - name: Build Linux package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo check --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          cargo build --release --locked -p aula-app
+          ./target/release/KeyluxVN --version
+          ./target/release/KeyluxVN list
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir -p "$stage/effects" "$stage/animations" "$stage/docs" "$stage/licenses" dist
+          cp target/release/KeyluxVN "$stage/"
+          cp effects/*.rhai "$stage/effects/"
+          cp docs/*.md "$stage/docs/"
+          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$stage/"
+          cp crates/aula-app/assets/NotoSans-Vietnamese.ttf crates/aula-app/assets/OFL.txt "$stage/licenses/"
+          printf 'Place personal animation files in this folder.\n' > "$stage/animations/README.txt"
+          tar -czf dist/Keylux-VN-Portable-linux-x64.tar.gz -C "$stage" .
+          (cd dist && sha256sum Keylux-VN-Portable-linux-x64.tar.gz > SHA256SUMS-linux.txt)
+
+      - name: Test OpenRGB CLI using release binary
+        if: runner.os == 'Linux'
+        env:
+          KEYLUX_TEST_BINARY: ${{ github.workspace }}/target/release/KeyluxVN
+        run: cargo test --locked -p aula-app --test openrgb_cli
+
+      - name: Test diagnostics using release binary
+        if: runner.os == 'Linux'
+        env:
+          KEYLUX_TEST_BINARY: ${{ github.workspace }}/target/release/KeyluxVN
+        run: cargo test --locked -p aula-app --test diagnose_cli
+
+      - name: Upload Windows packages
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: keylux-vn-windows-x64
+          path: |
+            dist/Keylux-VN-Setup-x64.exe
+            dist/Keylux-VN-Portable-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload Linux package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: keylux-vn-linux-x64
+          path: |
+            dist/Keylux-VN-Portable-linux-x64.tar.gz
+            dist/SHA256SUMS-linux.txt
+          if-no-files-found: error
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: keylux-vn-*-x64
+          path: dist
+          merge-multiple: true
+      - name: Create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          rm -f SHA256SUMS.txt SHA256SUMS-linux.txt
+          sha256sum Keylux-VN-Setup-x64.exe Keylux-VN-Portable-x64.zip \
+            Keylux-VN-Portable-linux-x64.tar.gz > SHA256SUMS.txt
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            dist/Keylux-VN-Setup-x64.exe
+            dist/Keylux-VN-Portable-x64.zip
+            dist/Keylux-VN-Portable-linux-x64.tar.gz
+            dist/SHA256SUMS.txt

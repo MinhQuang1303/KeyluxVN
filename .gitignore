@@ -1,0 +1,57 @@
+# Rust
+/target/
+/dist/
+**/*.rs.bk
+*.pdb
+
+# Generated packages and archives
+*.exe
+*.zip
+*.tar.gz
+/keylux-windows-x64/
+/keylux-windows-x64.zip
+/keylux-linux-x64/
+/keylux-linux-x64.tar.gz
+/keylux-vn-windows-x64/
+/keylux-vn-linux-x64/
+
+# Local settings, credentials, and machine-specific IDE files
+.env
+.env.*
+*.secret
+*.pem
+*.key
+*.p12
+*.pfx
+.vscode/
+.idea/
+settings.json
+
+# Git metadata backups
+*git-backup*
+.git-backup/
+*.bundle
+
+# Logs, caches, and temporary files
+*.log
+*.tmp
+*.temp
+*.cache
+*.swp
+*.swo
+.cache/
+Thumbs.db
+.DS_Store
+
+# USB captures and device-specific readbacks are local research data.
+# Decoded findings live in docs/PROTOCOL.md instead.
+*.pcapng
+*.pcap
+reference/*-readback.json
+
+# Device dumps, including locally captured config blocks.
+*.bin
+
+# User content created at runtime
+/animations/*.json
+/animations/*.klx

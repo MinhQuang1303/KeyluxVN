@@ -1,0 +1,1 @@
+Keylux VN installed build. Editable effects and animations are stored in AppData\Roaming\keylux-vn\content.
